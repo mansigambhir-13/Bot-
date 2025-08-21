@@ -1,0 +1,105 @@
+# Simplified Docker Compose without Razorpay MCP server
+
+services:
+  # MongoDB service
+  mongodb:
+    image: mongo:7.0
+    container_name: clothing-bot-mongodb
+    restart: unless-stopped
+    ports:
+      - "27017:27017"
+    environment:
+      MONGO_INITDB_DATABASE: Onestep
+    volumes:
+      - mongodb_data:/data/db
+    networks:
+      - clothing-bot-network
+
+  # Redis service
+  redis:
+    image: redis:7-alpine
+    container_name: clothing-bot-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - clothing-bot-network
+
+  # Main WhatsApp webhook server
+  main-app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: clothing-bot-main
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    environment:
+      - MONGODB_URI=mongodb://mongodb:27017/Onestep
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+    volumes:
+      - ./storage:/app/storage
+      - ./logs:/app/logs
+    depends_on:
+      - mongodb
+      - redis
+    networks:
+      - clothing-bot-network
+
+  # MCP Clothing Server
+  mcp-server:
+    build:
+      context: .
+      dockerfile: Dockerfile.mcp
+    container_name: clothing-bot-mcp
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      - MONGODB_URI=mongodb://mongodb:27017/Onestep
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+    volumes:
+      - ./logs:/app/logs
+    depends_on:
+      - mongodb
+      - redis
+    networks:
+      - clothing-bot-network
+    stdin_open: true
+    tty: true
+
+  # Razorpay Webhook Server
+  razorpay-webhook:
+    build:
+      context: .
+      dockerfile: Dockerfile.webhook
+    container_name: razorpay-webhook
+    restart: unless-stopped
+    ports:
+      - "8001:8001"
+    env_file:
+      - .env
+    environment:
+      - MONGODB_URI=mongodb://mongodb:27017/Onestep
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - RAZORPAY_WEBHOOK_PORT=8001
+    depends_on:
+      - mongodb
+      - redis
+    networks:
+      - clothing-bot-network
+
+networks:
+  clothing-bot-network:
+    driver: bridge
+
+volumes:
+  mongodb_data:
+  redis_data:

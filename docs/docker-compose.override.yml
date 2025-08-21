@@ -1,0 +1,44 @@
+# Development overrides for docker-compose
+# This file is automatically loaded by docker-compose in development
+
+services:
+  # Development overrides for main app
+  main-app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    volumes:
+      - ./src:/app/src
+      - ./scripts:/app/scripts
+      - ./tests:/app/tests
+      - ./storage:/app/storage
+      - ./logs:/app/logs
+    environment:
+      - DEBUG=1
+      - PYTHONDONTWRITEBYTECODE=1
+    command: ["uvicorn", "src.webhook.twilio_webhook:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+
+  # Development overrides for MCP server
+  mcp-server:
+    build:
+      context: .
+      dockerfile: Dockerfile.mcp
+    volumes:
+      - ./src:/app/src
+      - ./logs:/app/logs
+    environment:
+      - DEBUG=1
+      - PYTHONDONTWRITEBYTECODE=1
+
+  # Development overrides for Razorpay webhook
+  razorpay-webhook:
+    build:
+      context: .
+      dockerfile: Dockerfile.webhook
+    volumes:
+      - ./src:/app/src
+      - ./logs:/app/logs
+    environment:
+      - DEBUG=1
+      - PYTHONDONTWRITEBYTECODE=1
+    command: ["uvicorn", "src.webhook.razorpay_webhook:webhook_app", "--host", "0.0.0.0", "--port", "8001", "--reload"]

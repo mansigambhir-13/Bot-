@@ -1,0 +1,254 @@
+name: Deploy Clothing Try-On Bot
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+env:
+  PROJECT_NAME: clothing-tryon-bot
+  MAIN_CONTAINER_NAME: ${{ secrets.MAIN_CONTAINER_NAME || 'clothing-bot-main' }}
+  RAZORPAY_CONTAINER_NAME: ${{ secrets.RAZORPAY_CONTAINER_NAME || 'razorpay-webhook' }}
+  MAIN_HOST_PORT: ${{ secrets.MAIN_HOST_PORT || '8010' }}
+  RAZORPAY_HOST_PORT: ${{ secrets.RAZORPAY_HOST_PORT || '8011' }}
+
+jobs:
+  deploy:
+    runs-on: self-hosted
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: false  # Don't try to checkout submodules
+
+      - name: Clean up git issues
+        run: |
+          # Remove .git directory from razorpay-mcp-server if it exists
+          if [ -d "src/mcp/razorpay-mcp-server/.git" ]; then
+            echo "Removing .git directory from razorpay-mcp-server..."
+            rm -rf src/mcp/razorpay-mcp-server/.git
+          fi
+
+      - name: Check Docker service
+        run: |
+          if ! systemctl is-active --quiet docker; then
+            echo "Starting Docker service..."
+            sudo systemctl start docker
+            sleep 3
+          fi
+
+          # Check which docker-compose command is available
+          if command -v docker-compose &> /dev/null; then
+            echo "Using docker-compose command"
+            echo "COMPOSE_CMD=docker-compose" >> $GITHUB_ENV
+          elif docker compose version &> /dev/null 2>&1; then
+            echo "Using docker compose command (v2)"
+            echo 'COMPOSE_CMD=docker compose' >> $GITHUB_ENV
+          else
+            echo "Neither docker-compose nor docker compose is available"
+            echo "Attempting to install docker-compose-plugin..."
+            sudo apt-get update
+            sudo apt-get install -y docker-compose-plugin
+            if docker compose version &> /dev/null 2>&1; then
+              echo "Successfully installed docker compose"
+              echo 'COMPOSE_CMD=docker compose' >> $GITHUB_ENV
+            else
+              echo "Error: Failed to install docker-compose"
+              exit 1
+            fi
+          fi
+
+      - name: Create .env file
+        run: |
+          # Create .env file with all required variables
+          cat > .env << EOL
+          # Azure OpenAI Configuration
+          AZURE_OPENAI_ENDPOINT=${{ secrets.AZURE_OPENAI_ENDPOINT }}
+          OPENAI_API_KEY=${{ secrets.OPENAI_API_KEY }}
+          AZURE_OPENAI_DEPLOYMENT=${{ secrets.AZURE_OPENAI_DEPLOYMENT }}
+          AZURE_OPENAI_API_VERSION=${{ secrets.AZURE_OPENAI_API_VERSION || '2024-08-01-preview' }}
+
+          # MongoDB Configuration
+          MONGODB_URI=${{ secrets.MONGODB_URI }}
+          DB_NAME=${{ secrets.DB_NAME || 'Onestep' }}
+
+          # Redis Configuration (Docker internal network)
+          REDIS_HOST=redis
+          REDIS_PORT=6379
+          REDIS_DB=0
+
+          # Twilio Configuration
+          TWILIO_ACCOUNT_SID=${{ secrets.TWILIO_ACCOUNT_SID }}
+          TWILIO_AUTH_TOKEN=${{ secrets.TWILIO_AUTH_TOKEN }}
+          TWILIO_WHATSAPP_NUMBER=${{ secrets.TWILIO_WHATSAPP_NUMBER }}
+          VALIDATE_TWILIO=${{ secrets.VALIDATE_TWILIO || 'false' }}
+
+          # Razorpay Configuration
+          RAZORPAY_KEY_ID=${{ secrets.RAZORPAY_KEY_ID }}
+          RAZORPAY_KEY_SECRET=${{ secrets.RAZORPAY_KEY_SECRET }}
+          RAZORPAY_WEBHOOK_SECRET=${{ secrets.RAZORPAY_WEBHOOK_SECRET }}
+          RAZORPAY_WEBHOOK_PORT=8001
+
+          # E2E Cloud Storage Configuration
+          E2E_ACCESS_KEY=${{ secrets.E2E_ACCESS_KEY }}
+          E2E_SECRET_KEY=${{ secrets.E2E_SECRET_KEY }}
+          E2E_BUCKET_NAME=${{ secrets.E2E_BUCKET_NAME }}
+          E2E_ENDPOINT_URL=${{ secrets.E2E_ENDPOINT_URL }}
+          E2E_PUBLIC_BUCKET_URL=${{ secrets.E2E_PUBLIC_BUCKET_URL }}
+
+          # fal.ai Configuration (Optional)
+          FAL_KEY=${{ secrets.FAL_KEY }}
+
+          # Server Configuration
+          PORT=8000
+          DEBUG=${{ secrets.DEBUG || 'False' }}
+          LOG_LEVEL=${{ secrets.LOG_LEVEL || 'INFO' }}
+
+          # Local Storage
+          LOCAL_STORAGE_PATH=./storage
+          LOCAL_BASE_URL=http://localhost:8010
+          EOL
+          
+          # Secure .env file
+          chmod 600 .env
+          echo "Created .env file with all configurations"
+
+      - name: Build Docker images
+        run: |
+          echo "Building Docker images..."
+          ${{ env.COMPOSE_CMD }} -f docker-compose.prod.yml build --pull
+
+      - name: Stop existing containers
+        run: |
+          echo "Stopping existing containers..."
+          ${{ env.COMPOSE_CMD }} -f docker-compose.prod.yml down || true
+          
+          # Clean up any orphaned containers (with better error handling)
+          CONTAINERS=$(docker ps -aq --filter "name=clothing-bot" 2>/dev/null)
+          if [ ! -z "$CONTAINERS" ]; then
+            echo "Stopping orphaned containers..."
+            docker stop $CONTAINERS 2>/dev/null || true
+            docker rm $CONTAINERS 2>/dev/null || true
+          fi
+
+      - name: Start services
+        run: |
+          echo "Starting all services with production configuration..."
+          ${{ env.COMPOSE_CMD }} -f docker-compose.prod.yml up -d
+          
+          # Wait for services to be healthy
+          echo "Waiting for services to be ready..."
+          sleep 15
+
+      - name: Verify deployment
+        run: |
+          # Check if all containers are running
+          echo "Checking container status..."
+          
+          FAILED=0
+          
+          # Check main app
+          if docker ps | grep -q "clothing-bot-main"; then
+            echo "✅ Main WhatsApp webhook is running"
+          else
+            echo "❌ Main WhatsApp webhook failed to start"
+            FAILED=1
+          fi
+          
+          # Check Razorpay webhook
+          if docker ps | grep -q "razorpay-webhook"; then
+            echo "✅ Razorpay webhook is running"
+          else
+            echo "❌ Razorpay webhook failed to start"
+            FAILED=1
+          fi
+          
+          # MongoDB Atlas is used (external service - no container to check)
+          
+          # Check Redis
+          if docker ps | grep -q "clothing-bot-redis"; then
+            echo " Redis is running"
+          else
+            echo " Redis failed to start"
+            FAILED=1
+          fi
+          
+          # Check MCP servers
+          if docker ps | grep -q "clothing-bot-mcp"; then
+            echo " Clothing MCP server is running"
+          else
+            echo " Clothing MCP server failed to start"
+            FAILED=1
+          fi
+          
+          # Check Razorpay MCP server
+          if docker ps | grep -q "razorpay-mcp-server"; then
+            echo " Razorpay MCP server is running"
+          else
+            echo " Razorpay MCP server failed to start"
+            FAILED=1
+          fi
+          
+          if [ $FAILED -eq 1 ]; then
+            echo "One or more services failed to start"
+            ${{ env.COMPOSE_CMD }} -f docker-compose.prod.yml logs
+            exit 1
+          fi
+
+      - name: Health check endpoints
+        run: |
+          # Wait a bit more for services to be fully ready
+          sleep 5
+          
+          # Check main webhook endpoint
+          echo "Testing WhatsApp webhook endpoint..."
+          RESPONSE=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:${{ env.MAIN_HOST_PORT }}/health || echo "000")
+          if [ "$RESPONSE" = "200" ]; then
+            echo "✅ WhatsApp webhook is responding (HTTP 200)"
+          else
+            echo "⚠️  WhatsApp webhook health check returned: $RESPONSE"
+          fi
+          
+          # Check Razorpay webhook endpoint
+          echo "Testing Razorpay webhook endpoint..."
+          RESPONSE=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:${{ env.RAZORPAY_HOST_PORT }}/health || echo "000")
+          if [ "$RESPONSE" = "200" ]; then
+            echo "✅ Razorpay webhook is responding (HTTP 200)"
+          else
+            echo "⚠️  Razorpay webhook health check returned: $RESPONSE"
+          fi
+
+      - name: Show deployment info
+        if: success()
+        run: |
+          echo "🎉 Deployment successful!"
+          echo ""
+          echo "Service URLs (internal):"
+          echo "- WhatsApp Webhook: http://localhost:${{ env.MAIN_HOST_PORT }}"
+          echo "- Razorpay Webhook: http://localhost:${{ env.RAZORPAY_HOST_PORT }}"
+          echo ""
+          echo "Note: Configure nginx to proxy these endpoints to your domain"
+          echo ""
+          echo "Container Status:"
+          ${{ env.COMPOSE_CMD }} -f docker-compose.prod.yml ps
+
+      - name: Cleanup and show logs
+        if: always()
+        run: |
+          # Show recent logs from main services
+          echo "=== Main App Logs ==="
+          ${{ env.COMPOSE_CMD }} -f docker-compose.prod.yml logs --tail 20 main-app || true
+          
+          echo ""
+          echo "=== Razorpay Webhook Logs ==="
+          ${{ env.COMPOSE_CMD }} -f docker-compose.prod.yml logs --tail 20 razorpay-webhook || true
+          
+          # Cleanup old images
+          echo ""
+          echo "Cleaning up old images..."
+          docker image prune -f --filter "until=24h"
+          
+          # Show disk usage
+          echo ""
+          echo "Docker disk usage:"
+          docker system df

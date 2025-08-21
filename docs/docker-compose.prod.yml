@@ -1,0 +1,80 @@
+# Production overrides for docker-compose
+# Use with: docker-compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+
+services:
+  # Production MongoDB with authentication
+  mongodb:
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USERNAME:-admin}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:-changeme}
+      MONGO_INITDB_DATABASE: Onestep
+    command: mongod --auth
+
+  # Production Redis with password
+  redis:
+    command: redis-server --requirepass ${REDIS_PASSWORD:-changeme}
+
+  # Production main app
+  main-app:
+    restart: always
+    environment:
+      - MONGODB_URI=mongodb://${MONGO_ROOT_USERNAME:-admin}:${MONGO_ROOT_PASSWORD:-changeme}@mongodb:27017/Onestep?authSource=admin
+      - REDIS_PASSWORD=${REDIS_PASSWORD:-changeme}
+      - DEBUG=0
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # Production MCP server
+  mcp-server:
+    restart: always
+    environment:
+      - MONGODB_URI=mongodb://${MONGO_ROOT_USERNAME:-admin}:${MONGO_ROOT_PASSWORD:-changeme}@mongodb:27017/Onestep?authSource=admin
+      - REDIS_PASSWORD=${REDIS_PASSWORD:-changeme}
+      - DEBUG=0
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # Production Razorpay webhook
+  razorpay-webhook:
+    restart: always
+    environment:
+      - MONGODB_URI=mongodb://${MONGO_ROOT_USERNAME:-admin}:${MONGO_ROOT_PASSWORD:-changeme}@mongodb:27017/Onestep?authSource=admin
+      - REDIS_PASSWORD=${REDIS_PASSWORD:-changeme}
+      - DEBUG=0
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # Production Razorpay MCP
+  razorpay-mcp:
+    restart: always
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # Nginx reverse proxy for production
+  nginx:
+    image: nginx:alpine
+    container_name: clothing-bot-nginx
+    restart: always
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/ssl:/etc/nginx/ssl:ro
+    depends_on:
+      - main-app
+      - razorpay-webhook
+    networks:
+      - clothing-bot-network

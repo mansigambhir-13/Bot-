@@ -1,0 +1,12 @@
+# MCP Server Requirements
+mcp
+pymongo
+redis
+python-dotenv
+structlog
+httpx
+fal-client
+# These are imported by the services
+pillow
+boto3
+aioboto3

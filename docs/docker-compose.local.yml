@@ -1,0 +1,140 @@
+# Docker Compose configuration with alternate ports to avoid conflicts
+# Use this if you have services already running on default ports
+
+services:
+  # MongoDB service (using port 27018 instead of 27017)
+  mongodb:
+    image: mongo:7.0
+    container_name: clothing-bot-mongodb
+    restart: unless-stopped
+    ports:
+      - "27018:27017"  # Changed external port to 27018
+    environment:
+      MONGO_INITDB_DATABASE: Onestep
+    volumes:
+      - mongodb_data:/data/db
+      - mongodb_config:/data/configdb
+    networks:
+      - clothing-bot-network
+    healthcheck:
+      test: echo 'db.runCommand("ping").ok' | mongosh localhost:27017/test --quiet
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Redis service (using port 6380 instead of 6379)
+  redis:
+    image: redis:7-alpine
+    container_name: clothing-bot-redis
+    restart: unless-stopped
+    ports:
+      - "6380:6379"  # Changed external port to 6380
+    volumes:
+      - redis_data:/data
+    networks:
+      - clothing-bot-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Main WhatsApp webhook server
+  main-app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: clothing-bot-main
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    environment:
+      - MONGODB_URI=mongodb://mongodb:27017/Onestep
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+    volumes:
+      - ./storage:/app/storage
+      - ./logs:/app/logs
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - clothing-bot-network
+
+  # MCP Clothing Server
+  mcp-server:
+    build:
+      context: .
+      dockerfile: Dockerfile.mcp
+    container_name: clothing-bot-mcp
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      - MONGODB_URI=mongodb://mongodb:27017/Onestep
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+    volumes:
+      - ./logs:/app/logs
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - clothing-bot-network
+    stdin_open: true
+    tty: true
+
+  # Razorpay MCP Server (Go-based)
+  razorpay-mcp:
+    build:
+      context: ./src/mcp/razorpay-mcp-server
+      dockerfile: Dockerfile
+    container_name: razorpay-mcp-server
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      - MODE=stdio
+    networks:
+      - clothing-bot-network
+    stdin_open: true
+    tty: true
+
+  # Razorpay Webhook Server
+  razorpay-webhook:
+    build:
+      context: .
+      dockerfile: Dockerfile.webhook
+    container_name: razorpay-webhook
+    restart: unless-stopped
+    ports:
+      - "8001:8001"
+    env_file:
+      - .env
+    environment:
+      - MONGODB_URI=mongodb://mongodb:27017/Onestep
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - RAZORPAY_WEBHOOK_PORT=8001
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - clothing-bot-network
+
+networks:
+  clothing-bot-network:
+    driver: bridge
+
+volumes:
+  mongodb_data:
+  mongodb_config:
+  redis_data:

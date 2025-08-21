@@ -1,0 +1,4 @@
+# Requirements for MongoDB setup script
+pymongo>=4.0.0
+faker>=20.0.0
+python-dotenv>=1.0.0

@@ -1,0 +1,27 @@
+Azure Blob Storage URLs
+==================================================
+
+Name: fabric_pattern_1.jpg
+Description: Beautiful fabric pattern showcasing intricate design details
+URL: https://customerconnect123.blob.core.windows.net/clothing-images/fabric_pattern_1.jpg
+------------------------------
+Name: fabric_textile_2.jpg
+Description: Elegant textile with contemporary style and vibrant colors
+URL: https://customerconnect123.blob.core.windows.net/clothing-images/fabric_textile_2.jpg
+------------------------------
+Name: fabric_material_3.jpg
+Description: Premium quality material with exceptional craftsmanship
+URL: https://customerconnect123.blob.core.windows.net/clothing-images/fabric_material_3.jpg
+------------------------------
+Name: tshirt_TSH001.jpg
+Description: Classic T-shirt design with comfortable fit and style
+URL: https://customerconnect123.blob.core.windows.net/clothing-images/tshirt_TSH001.jpg
+------------------------------
+Name: shirt_SHT002.png
+Description: Elegant shirt perfect for formal and casual occasions
+URL: https://customerconnect123.blob.core.windows.net/clothing-images/shirt_SHT002.png
+------------------------------
+Name: dress_DRS003.jpg
+Description: Stunning dress with contemporary design and premium fabric
+URL: https://customerconnect123.blob.core.windows.net/clothing-images/dress_DRS003.jpg
+------------------------------

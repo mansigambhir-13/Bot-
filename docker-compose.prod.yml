@@ -1,0 +1,117 @@
+# Production Docker Compose Configuration
+# Uses MongoDB Atlas (cloud) and Redis container
+# Ports 8010+ to avoid conflicts
+
+services:
+  # Redis service (internal only) - for session management
+  redis:
+    image: redis:7-alpine
+    container_name: clothing-bot-redis
+    restart: unless-stopped
+    volumes:
+      - redis_data:/data
+    networks:
+      - clothing-bot-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Main WhatsApp webhook server
+  main-app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: clothing-bot-main
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8010:8000"  # Only expose to localhost
+    env_file:
+      - .env
+    environment:
+      - MONGODB_URI=${MONGODB_URI}  # Uses MongoDB Atlas connection string from .env
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - PORT=8000
+      - DOCKER_ENV=true
+    volumes:
+      - ./storage:/app/storage
+      - ./logs:/app/logs
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - clothing-bot-network
+
+  # MCP Clothing Server
+  mcp-server:
+    build:
+      context: .
+      dockerfile: Dockerfile.mcp
+    container_name: clothing-bot-mcp
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      - MONGODB_URI=${MONGODB_URI}  # Uses MongoDB Atlas connection string from .env
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+    volumes:
+      - ./logs:/app/logs
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - clothing-bot-network
+    stdin_open: true
+    tty: true
+
+  # Razorpay MCP Server
+  razorpay-mcp:
+    build:
+      context: .
+      dockerfile: Dockerfile.razorpay-mcp
+    container_name: razorpay-mcp-server
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      - RAZORPAY_KEY_ID=${RAZORPAY_KEY_ID}
+      - RAZORPAY_KEY_SECRET=${RAZORPAY_KEY_SECRET}
+      - MODE=stdio
+    networks:
+      - clothing-bot-network
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  # Razorpay Webhook Server
+  razorpay-webhook:
+    build:
+      context: .
+      dockerfile: Dockerfile.webhook
+    container_name: razorpay-webhook
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8011:8001"  # Only expose to localhost
+    env_file:
+      - .env
+    environment:
+      - MONGODB_URI=${MONGODB_URI}  # Uses MongoDB Atlas connection string from .env
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - RAZORPAY_WEBHOOK_PORT=8001
+      - PORT=8001
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - clothing-bot-network
+
+networks:
+  clothing-bot-network:
+    driver: bridge
+
+volumes:
+  redis_data:
